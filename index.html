@@ -1,0 +1,329 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>副業収入チェック</title>
+    <meta name="theme-color" content="#e8f0ed" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="副業収入チェック" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <div class="app-shell">
+      <aside class="sidebar" aria-label="概要">
+        <div>
+          <h1>副業収入チェック</h1>
+          <p class="lead">依頼、条件、完了、請求、入金までを一か所で管理します。</p>
+        </div>
+
+        <section class="summary-grid" aria-label="集計">
+          <div class="metric">
+            <span>今月の入金</span>
+            <strong id="paidThisMonth">0円</strong>
+          </div>
+          <div class="metric">
+            <span>未入金</span>
+            <strong id="unpaidTotal">0円</strong>
+          </div>
+          <div class="metric">
+            <span>未受取ポイント</span>
+            <strong id="pendingPoints">0pt</strong>
+          </div>
+          <div class="metric">
+            <span>要確認</span>
+            <strong id="needsAttention">0件</strong>
+          </div>
+        </section>
+
+        <section class="mini-panel">
+          <h2>次に見るもの</h2>
+          <ul id="attentionList" class="attention-list"></ul>
+        </section>
+      </aside>
+
+      <main class="main">
+        <section class="toolbar" aria-label="操作">
+          <div class="tabs" role="tablist" aria-label="表示切り替え">
+            <button class="tab is-active" data-view="list" type="button">一覧</button>
+            <button class="tab" data-view="form" type="button">登録</button>
+            <button class="tab" data-view="report" type="button">月別</button>
+          </div>
+          <div class="toolbar-actions">
+            <button id="exportCsv" class="secondary" type="button">CSV出力</button>
+            <label class="secondary file-button">
+              CSV読込
+              <input id="importCsv" type="file" accept=".csv,text/csv" />
+            </label>
+            <button id="clearDone" class="ghost" type="button">完了済みを非表示</button>
+          </div>
+        </section>
+
+        <section id="listView" class="view is-visible" aria-label="案件一覧">
+          <div id="invoiceReminder" class="notice-panel" hidden></div>
+          <div class="deadline-panel">
+            <div class="section-title">
+              <h2>期限アラート</h2>
+              <span id="deadlineSummary">0件</span>
+            </div>
+            <div id="deadlineAlerts" class="alert-grid"></div>
+          </div>
+
+          <div class="filters">
+            <label>
+              検索
+              <input id="searchInput" type="search" placeholder="依頼元・内容・メモ・URL" />
+            </label>
+            <label>
+              種別
+              <select id="typeFilter">
+                <option value="all">すべて</option>
+                <option value="cash">日本円</option>
+                <option value="points">ポイント</option>
+                <option value="other">その他</option>
+              </select>
+            </label>
+            <label>
+              状態
+              <select id="statusFilter">
+                <option value="all">すべて</option>
+                <option value="requested">依頼中</option>
+                <option value="working">作業中</option>
+                <option value="done">完了</option>
+                <option value="billed">請求済み</option>
+                <option value="paid">入金・受取済み</option>
+              </select>
+            </label>
+            <label>
+              優先度
+              <select id="priorityFilter">
+                <option value="all">すべて</option>
+                <option value="high">高</option>
+                <option value="medium">中</option>
+                <option value="low">低</option>
+              </select>
+            </label>
+            <label>
+              並び順
+              <select id="sortSelect">
+                <option value="attention">要確認順</option>
+                <option value="requestDesc">依頼日が新しい順</option>
+                <option value="amountDesc">入金合計・ポイントが大きい順</option>
+                <option value="dueAsc">期限が近い順</option>
+              </select>
+            </label>
+          </div>
+          <div id="entryList" class="entry-list"></div>
+        </section>
+
+        <section id="formView" class="view" aria-label="登録フォーム">
+          <form id="entryForm" class="entry-form">
+            <input id="entryId" type="hidden" />
+
+            <div class="form-header">
+              <div>
+                <p class="eyebrow">New record</p>
+                <h2 id="formTitle">収入予定を登録</h2>
+              </div>
+              <button id="resetForm" class="secondary" type="button">新規入力</button>
+            </div>
+
+            <fieldset>
+              <legend>基本情報</legend>
+              <div class="form-grid">
+                <label>
+                  種別
+                  <select id="entryType" required>
+                    <option value="cash">日本円</option>
+                    <option value="points">ポイント</option>
+                    <option value="other">その他</option>
+                  </select>
+                </label>
+                <label>
+                  依頼元・サービス名
+                  <input id="client" type="text" placeholder="例：A社、ポイントサイト名" required />
+                </label>
+                <label class="wide content-field">
+                  内容
+                  <textarea id="title" rows="3" placeholder="例：記事作成、アンケート、広告案件。作業範囲や達成条件もここに書けます。" required></textarea>
+                </label>
+                <label>
+                  依頼日
+                  <input id="requestedDate" type="date" required />
+                </label>
+                <label>
+                  期限・予定日
+                  <input id="dueDate" type="date" />
+                </label>
+                <label>
+                  優先度
+                  <select id="priority">
+                    <option value="medium">中</option>
+                    <option value="high">高</option>
+                    <option value="low">低</option>
+                  </select>
+                </label>
+                <label>
+                  状態
+                  <select id="status">
+                    <option value="requested">依頼中</option>
+                    <option value="working">作業中</option>
+                    <option value="done">完了</option>
+                    <option value="billed">請求済み</option>
+                    <option value="paid">入金・受取済み</option>
+                  </select>
+                </label>
+                <label>
+                  報酬額
+                  <input id="amount" type="number" min="0" inputmode="numeric" placeholder="0" />
+                </label>
+                <label>
+                  ポイント
+                  <input id="points" type="number" min="0" inputmode="numeric" placeholder="0" />
+                </label>
+                <label>
+                  完了日
+                  <input id="completedDate" type="date" />
+                </label>
+                <label>
+                  入金・受取予定日
+                  <input id="expectedPayDate" type="date" />
+                </label>
+              </div>
+            </fieldset>
+
+            <fieldset>
+              <legend>リンク・問い合わせ先</legend>
+              <div class="form-grid">
+                <label>
+                  案件URL
+                  <input id="caseUrl" type="url" placeholder="https://..." />
+                </label>
+                <label>
+                  証跡リンク
+                  <input id="evidenceUrl" type="url" placeholder="スクショ、メール、Drive、Notionなど" />
+                </label>
+                <label>
+                  問い合わせ先
+                  <input id="contact" type="text" placeholder="担当者メール、問い合わせフォームなど" />
+                </label>
+              </div>
+            </fieldset>
+
+            <fieldset>
+              <legend>請求・入金チェック</legend>
+              <div class="check-grid">
+                <label class="check-row">
+                  <input id="invoiceIssued" type="checkbox" />
+                  <span>請求書を発行した</span>
+                </label>
+                <label class="check-row">
+                  <input id="paymentChecked" type="checkbox" />
+                  <span>入金・ポイント受取を確認した</span>
+                </label>
+              </div>
+              <div class="payment-breakdown-grid">
+                <label class="check-row inline-check">
+                  <input id="withholdingEnabled" type="checkbox" />
+                  <span>源泉徴収あり</span>
+                </label>
+                <label>
+                  源泉徴収額
+                  <input id="withholdingAmount" type="number" min="0" inputmode="numeric" placeholder="0" />
+                </label>
+                <label>
+                  手数料
+                  <input id="feeAmount" type="number" min="0" inputmode="numeric" placeholder="0" />
+                </label>
+                <label>
+                  実収入
+                  <input id="actualIncome" type="number" min="0" inputmode="numeric" placeholder="実際の入金額" />
+                </label>
+                <div class="total-preview" aria-live="polite">
+                  <span>入金合計</span>
+                  <strong id="netAmountPreview">0円</strong>
+                </div>
+              </div>
+            </fieldset>
+
+            <fieldset>
+              <legend id="requirementLegend">必須作業タスク</legend>
+              <div class="task-header">
+                <p id="requirementHelp">完了までに必要な作業をチェック形式で管理します。</p>
+                <button id="applyPointTasks" class="secondary" type="button">ポイント用タスクを追加</button>
+              </div>
+              <div id="taskProgress" class="task-progress" aria-live="polite"></div>
+              <div id="requirementList" class="requirement-list"></div>
+              <div class="add-requirement">
+                <textarea id="newRequirement" rows="2" placeholder="例：本人確認完了、スクショ保存、30日以内解約不可"></textarea>
+                <button id="addRequirement" class="secondary" type="button">追加</button>
+              </div>
+            </fieldset>
+
+            <label>
+              メモ
+              <textarea id="memo" rows="4" placeholder="やり取り、注意点、証跡の場所など"></textarea>
+            </label>
+
+            <div class="form-actions">
+              <button class="primary" type="submit">保存</button>
+              <button id="deleteEntry" class="danger" type="button" hidden>削除</button>
+            </div>
+          </form>
+        </section>
+
+        <section id="reportView" class="view" aria-label="月別レポート">
+          <div class="report-panel">
+            <div class="section-title">
+              <h2>月別レポート</h2>
+              <label>
+                対象月
+                <input id="reportMonth" type="month" />
+              </label>
+            </div>
+            <div class="report-grid">
+              <div class="report-card">
+                <span>入金済み</span>
+                <strong id="reportPaid">0円</strong>
+              </div>
+              <div class="report-card">
+                <span>未入金</span>
+                <strong id="reportUnpaid">0円</strong>
+              </div>
+              <div class="report-card">
+                <span>受取済みポイント</span>
+                <strong id="reportReceivedPoints">0pt</strong>
+              </div>
+              <div class="report-card">
+                <span>未受取ポイント</span>
+                <strong id="reportPendingPoints">0pt</strong>
+              </div>
+              <div class="report-card">
+                <span>請求書未発行</span>
+                <strong id="reportInvoiceMissing">0件</strong>
+              </div>
+              <div class="report-card">
+                <span>要注意</span>
+                <strong id="reportAttention">0件</strong>
+              </div>
+            </div>
+            <div id="reportList" class="report-list"></div>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <template id="emptyTemplate">
+      <div class="empty-state">
+        <h2>まだ登録がありません</h2>
+        <p>副業の依頼を登録すると、請求漏れ・入金漏れが見えるようになります。</p>
+        <button class="primary" data-view="form" type="button">最初の予定を登録</button>
+      </div>
+    </template>
+
+    <script src="./app.js"></script>
+  </body>
+</html>
