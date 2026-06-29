@@ -1,6 +1,20 @@
 const STORAGE_KEY = "sideIncomeTracker.entries.v1";
 const REMINDER_DISMISSED_KEY = "sideIncomeTracker.invoiceReminderDismissed.v1";
 const REMINDER_NOTIFIED_KEY = "sideIncomeTracker.invoiceReminderNotified.v1";
+const FIREBASE_SDK_VERSION = "10.12.5";
+
+const firebaseConfig = window.INCOME_CHECK_FIREBASE_CONFIG || {};
+const syncState = {
+  auth: null,
+  db: null,
+  user: null,
+  unsubscribe: null,
+  firestore: null,
+  authTools: null,
+  applyingRemote: false,
+  remoteReady: false,
+};
+let syncTimer = null;
 
 const defaultRequirements = [
   { text: "条件を確認した", done: false },
@@ -111,6 +125,10 @@ const elements = {
   statusFilter: document.querySelector("#statusFilter"),
   priorityFilter: document.querySelector("#priorityFilter"),
   sortSelect: document.querySelector("#sortSelect"),
+  syncStatus: document.querySelector("#syncStatus"),
+  signInGoogle: document.querySelector("#signInGoogle"),
+  signOutGoogle: document.querySelector("#signOutGoogle"),
+  syncLocalData: document.querySelector("#syncLocalData"),
   entryForm: document.querySelector("#entryForm"),
   entryId: document.querySelector("#entryId"),
   entryType: document.querySelector("#entryType"),
@@ -189,10 +207,7 @@ function mergePointTasks() {
 
 function loadEntries() {
   const stored = localStorage.getItem(STORAGE_KEY);
-  if (!stored) {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(sampleEntries));
-    return sampleEntries.map(normalizeEntry);
-  }
+  if (!stored) return [];
 
   try {
     const parsed = JSON.parse(stored);
@@ -220,6 +235,163 @@ function normalizeEntry(entry) {
 
 function saveEntries() {
   localStorage.setItem(STORAGE_KEY, JSON.stringify(entries));
+  if (syncState.user && syncState.remoteReady && !syncState.applyingRemote) queueCloudSave();
+}
+
+function hasFirebaseConfig() {
+  return Boolean(firebaseConfig.apiKey && firebaseConfig.projectId && firebaseConfig.appId);
+}
+
+function updateSyncUi(message) {
+  if (!elements.syncStatus) return;
+  elements.syncStatus.textContent = message;
+  elements.signInGoogle.hidden = Boolean(syncState.user) || !hasFirebaseConfig();
+  elements.signOutGoogle.hidden = !syncState.user;
+  elements.syncLocalData.hidden = !syncState.user || !entries.length;
+}
+
+function cleanEntryForCloud(entry) {
+  const normalized = normalizeEntry(entry);
+  return {
+    ...normalized,
+    id: normalized.id,
+    amount: Number(normalized.amount || 0),
+    points: Number(normalized.points || 0),
+    withholdingAmount: Number(normalized.withholdingAmount || 0),
+    feeAmount: Number(normalized.feeAmount || 0),
+    actualIncome: Number(normalized.actualIncome || 0),
+    updatedAt: normalized.updatedAt || new Date().toISOString(),
+  };
+}
+
+function queueCloudSave() {
+  clearTimeout(syncTimer);
+  syncTimer = setTimeout(() => syncAllEntriesToCloud(false), 600);
+}
+
+async function syncAllEntriesToCloud(showDoneAlert = true) {
+  if (!syncState.user || !syncState.db || !syncState.firestore) return;
+  const { doc, writeBatch } = syncState.firestore;
+
+  try {
+    updateSyncUi("同期中");
+    const batch = writeBatch(syncState.db);
+    entries.forEach((entry) => {
+      const cleanEntry = cleanEntryForCloud(entry);
+      batch.set(doc(syncState.db, "users", syncState.user.uid, "entries", cleanEntry.id), cleanEntry, { merge: true });
+    });
+    await batch.commit();
+    updateSyncUi("同期済み");
+    if (showDoneAlert) alert("この端末の記録をクラウドに同期しました。");
+  } catch (error) {
+    console.error(error);
+    updateSyncUi("同期エラー");
+    if (showDoneAlert) alert("同期できませんでした。Firebaseの設定とログイン状態を確認してください。");
+  }
+}
+
+async function deleteEntryFromCloud(id) {
+  if (!syncState.user || !syncState.db || !syncState.firestore || !id) return;
+  const { deleteDoc, doc } = syncState.firestore;
+  try {
+    await deleteDoc(doc(syncState.db, "users", syncState.user.uid, "entries", id));
+  } catch (error) {
+    console.error(error);
+    updateSyncUi("削除同期エラー");
+  }
+}
+
+function subscribeCloudEntries() {
+  if (!syncState.user || !syncState.db || !syncState.firestore) return;
+  if (syncState.unsubscribe) syncState.unsubscribe();
+
+  const { collection, onSnapshot, query } = syncState.firestore;
+  updateSyncUi("同期中");
+  syncState.unsubscribe = onSnapshot(
+    query(collection(syncState.db, "users", syncState.user.uid, "entries")),
+    (snapshot) => {
+      syncState.remoteReady = true;
+      const cloudEntries = snapshot.docs
+        .map((docSnapshot) => normalizeEntry({ id: docSnapshot.id, ...docSnapshot.data() }))
+        .sort((a, b) => (b.updatedAt || b.createdAt || "").localeCompare(a.updatedAt || a.createdAt || ""));
+
+      if (cloudEntries.length) {
+        syncState.applyingRemote = true;
+        entries = cloudEntries;
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(entries));
+        syncState.applyingRemote = false;
+        render();
+      }
+
+      updateSyncUi(cloudEntries.length ? "同期済み" : "クラウド空");
+    },
+    (error) => {
+      console.error(error);
+      updateSyncUi("同期エラー");
+    },
+  );
+}
+
+async function initFirebaseSync() {
+  if (!hasFirebaseConfig()) {
+    updateSyncUi("端末保存");
+    return;
+  }
+
+  try {
+    updateSyncUi("Firebase読込中");
+    const [{ initializeApp }, authModule, firestoreModule] = await Promise.all([
+      import(`https://www.gstatic.com/firebasejs/${FIREBASE_SDK_VERSION}/firebase-app.js`),
+      import(`https://www.gstatic.com/firebasejs/${FIREBASE_SDK_VERSION}/firebase-auth.js`),
+      import(`https://www.gstatic.com/firebasejs/${FIREBASE_SDK_VERSION}/firebase-firestore.js`),
+    ]);
+    const app = initializeApp(firebaseConfig);
+    syncState.auth = authModule.getAuth(app);
+    syncState.db = firestoreModule.getFirestore(app);
+    syncState.authTools = authModule;
+    syncState.firestore = firestoreModule;
+
+    authModule.setPersistence(syncState.auth, authModule.browserLocalPersistence).catch(() => {});
+    authModule.onAuthStateChanged(syncState.auth, (user) => {
+      syncState.user = user;
+      syncState.remoteReady = false;
+      if (!user) {
+        if (syncState.unsubscribe) syncState.unsubscribe();
+        syncState.unsubscribe = null;
+        updateSyncUi("未ログイン");
+        return;
+      }
+      updateSyncUi("同期準備中");
+      subscribeCloudEntries();
+    });
+  } catch (error) {
+    console.error(error);
+    updateSyncUi("Firebase設定エラー");
+  }
+}
+
+async function signInWithGoogle() {
+  if (!hasFirebaseConfig() || !syncState.authTools || !syncState.auth) {
+    alert("Firebaseの設定を入れるとGoogleログインが使えます。");
+    return;
+  }
+
+  const provider = new syncState.authTools.GoogleAuthProvider();
+  try {
+    await syncState.authTools.signInWithPopup(syncState.auth, provider);
+  } catch (error) {
+    if (["auth/popup-blocked", "auth/operation-not-supported-in-this-environment"].includes(error.code)) {
+      await syncState.authTools.signInWithRedirect(syncState.auth, provider);
+      return;
+    }
+    console.error(error);
+    alert("Googleログインができませんでした。FirebaseのAuthentication設定を確認してください。");
+  }
+}
+
+async function signOutGoogle() {
+  if (!syncState.authTools || !syncState.auth) return;
+  await syncState.authTools.signOut(syncState.auth);
 }
 
 function yen(value) {
@@ -331,6 +503,7 @@ function daysUntil(dateString) {
 }
 
 function alertLevel(days) {
+  if (days < 0) return "";
   if (days === 0) return "今日";
   if (days <= 3) return "3日以内";
   return "";
@@ -778,6 +951,7 @@ function deleteCurrentEntry() {
   if (!confirm("この登録を削除しますか？")) return;
   entries = entries.filter((entry) => entry.id !== id);
   saveEntries();
+  deleteEntryFromCloud(id);
   resetForm();
   switchView("list");
   render();
@@ -901,6 +1075,7 @@ function importCsv(file) {
         })),
         memo: read("メモ", hasPriorityColumn ? 17 : 13),
         createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
       });
     });
 
@@ -1008,6 +1183,7 @@ elements.entryList.addEventListener("click", (event) => {
     entry.paymentChecked = true;
     entry.status = "paid";
     entry.expectedPayDate = entry.expectedPayDate || new Date().toISOString().slice(0, 10);
+    entry.updatedAt = new Date().toISOString();
     saveEntries();
     render();
   }
@@ -1059,6 +1235,9 @@ elements.importCsv.addEventListener("change", (event) => {
   if (file) importCsv(file);
   event.target.value = "";
 });
+elements.signInGoogle.addEventListener("click", signInWithGoogle);
+elements.signOutGoogle.addEventListener("click", signOutGoogle);
+elements.syncLocalData.addEventListener("click", () => syncAllEntriesToCloud(true));
 elements.clearDone.addEventListener("click", () => {
   hideCompleted = !hideCompleted;
   elements.clearDone.textContent = hideCompleted ? "完了済みも表示" : "完了済みを非表示";
@@ -1106,3 +1285,4 @@ resetForm();
 render();
 requestPersistentStorage();
 registerOfflineApp();
+initFirebaseSync();

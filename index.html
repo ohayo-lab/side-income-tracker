@@ -53,6 +53,12 @@
             <button class="tab" data-view="report" type="button">月別</button>
           </div>
           <div class="toolbar-actions">
+            <div class="sync-panel" aria-label="同期">
+              <span id="syncStatus">端末保存</span>
+              <button id="signInGoogle" class="secondary" type="button">Googleログイン</button>
+              <button id="syncLocalData" class="secondary" type="button" hidden>端末データを同期</button>
+              <button id="signOutGoogle" class="ghost" type="button" hidden>ログアウト</button>
+            </div>
             <button id="exportCsv" class="secondary" type="button">CSV出力</button>
             <label class="secondary file-button">
               CSV読込
@@ -324,6 +330,7 @@
       </div>
     </template>
 
+    <script src="./firebase-config.js"></script>
     <script src="./app.js"></script>
   </body>
 </html>
