@@ -331,7 +331,6 @@ function daysUntil(dateString) {
 }
 
 function alertLevel(days) {
-  if (days < 0) return "期限超過";
   if (days === 0) return "今日";
   if (days <= 3) return "3日以内";
   return "";
@@ -349,7 +348,7 @@ function getAttention(entry) {
 
   if (!requirementsDone && entry.status !== "paid") messages.push(entry.type === "points" ? "タスク未完了" : "条件未完了");
   if (entry.status === "done" && entry.type === "cash" && !entry.invoiceIssued) messages.push("請求書未発行");
-  if (entry.status !== "paid" && entry.status !== "billed" && dueDays <= 3) messages.push(dueDays < 0 ? "期限超過" : dueDays === 0 ? "今日が期限" : "期限間近");
+  if (entry.status !== "paid" && entry.status !== "billed" && dueDays >= 0 && dueDays <= 3) messages.push(dueDays === 0 ? "今日が期限" : "期限間近");
   if (!entry.paymentChecked && (entry.status === "billed" || entry.status === "done") && payDays <= 0) messages.push("入金確認");
   if (entry.type === "points" && !entry.paymentChecked && payDays <= 3) messages.push("ポイント確認");
   if (entry.priority === "high" && entry.status !== "paid") messages.push("優先度高");
