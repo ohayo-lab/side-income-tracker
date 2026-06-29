@@ -1,6 +1,6 @@
 {
-  "name": "副業収入チェック",
-  "short_name": "副業収入",
+  "name": "Side Income Check",
+  "short_name": "Income Check",
   "description": "副業の依頼、請求、入金、月別レポートを管理する個人用アプリです。",
   "start_url": "./index.html",
   "scope": "./",
